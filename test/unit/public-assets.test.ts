@@ -54,10 +54,9 @@ function loadReadAsset(
 ) {
   const reads: string[] = [];
   const fsp = fs ?? {
-    open: async (p: string | URL) => {
+    readFile: (p: string | URL) => {
       reads.push(typeof p === "string" ? p : fileURLToPath(p));
-      await readFile?.();
-      return { createReadStream: () => Readable.from([]) };
+      return readFile ? readFile() : Promise.resolve(new Uint8Array());
     },
   };
   // Strip the (single-line) imports and bridge their bindings in as args instead.
@@ -119,8 +118,8 @@ describe("virtual/public-assets node reader", () => {
     await expect(readAsset("/index.html")).rejects.toThrow("EACCES");
   });
 
-  // `fsp.readFile` refuses files over 2 GiB, so the full file is streamed too
-  it("streams the whole file when no range is requested", async () => {
+  // `fsp.readFile` refuses files over 2 GiB, so large files are streamed in full
+  it("streams a large file when no range is requested", async () => {
     const dir = await mkdtemp(join(tmpdir(), "nitro-read-stream-"));
     try {
       await mkdir(join(dir, "public"));
@@ -128,12 +127,18 @@ describe("virtual/public-assets node reader", () => {
       const { readAsset } = loadReadAsset(nodeReaderTemplate(), undefined, {
         fs: nodeFsp,
         main: pathToFileURL(join(dir, "server/index.mjs")).href,
-        assets: { "/file.bin": { path: "../public/file.bin" }, "/gone.bin": { path: "../gone" } },
+        assets: {
+          "/file.bin": { path: "../public/file.bin", size: 2 ** 31 },
+          "/small.bin": { path: "../public/file.bin", size: 10 },
+          "/gone.bin": { path: "../gone", size: 2 ** 31 },
+        },
       });
 
       const stream = await readAsset("/file.bin");
       expect(stream).toBeInstanceOf(ReadableStream);
       expect(await new Response(stream as ReadableStream).text()).toBe("0123456789");
+      // Small files are still read into a buffer
+      expect(await readAsset("/small.bin")).toBeInstanceOf(Uint8Array);
       await expect(readAsset("/gone.bin")).resolves.toBeUndefined();
     } finally {
       await rm(dir, { recursive: true, force: true });
