@@ -352,28 +352,32 @@ describe("public assets manifest", () => {
     expect((await asset(false)).mtime).toBe("");
     expect((await asset(new Date(0))).mtime).toBe("1970-01-01T00:00:00.000Z");
   });
-  it.each([true, "inline"] as const)("computes the etag of the content with `serveStatic: %s`", async (serveStatic) => {
-    const outDir = await mkdtemp(join(tmpdir(), "nitro-public-assets-"));
-    tempDirs.push(outDir);
-    const publicDir = join(outDir, "public");
-    await mkdir(publicDir, { recursive: true });
-    const content = Buffer.from("etag me\n".repeat(50_000));
-    await writeFile(join(publicDir, "a.txt"), content);
-    const nitro = {
-      options: {
-        dev: false,
-        baseURL: "/",
-        serveStatic,
-        publicAssets: [],
-        output: { publicDir, serverDir: join(outDir, "server") },
-      },
-    } as unknown as Nitro;
-    const template = publicAssets(nitro).find((t) => t.id === "#nitro/virtual/public-assets-data")!
-      .template as () => Promise<string>;
-    const asset = JSON.parse((await template()).replace(/^export default |;$/g, ""))["/a.txt"];
+  it.each([true, "inline"] as const)(
+    "computes the etag of the content with `serveStatic: %s`",
+    async (serveStatic) => {
+      const outDir = await mkdtemp(join(tmpdir(), "nitro-public-assets-"));
+      tempDirs.push(outDir);
+      const publicDir = join(outDir, "public");
+      await mkdir(publicDir, { recursive: true });
+      const content = Buffer.from("etag me\n".repeat(50_000));
+      await writeFile(join(publicDir, "a.txt"), content);
+      const nitro = {
+        options: {
+          dev: false,
+          baseURL: "/",
+          serveStatic,
+          publicAssets: [],
+          output: { publicDir, serverDir: join(outDir, "server") },
+        },
+      } as unknown as Nitro;
+      const template = publicAssets(nitro).find(
+        (t) => t.id === "#nitro/virtual/public-assets-data"
+      )!.template as () => Promise<string>;
+      const asset = JSON.parse((await template()).replace(/^export default |;$/g, ""))["/a.txt"];
 
-    expect(asset.etag).toBe(createEtag(content));
-    expect(asset.size).toBe(content.byteLength);
-    expect(asset.data).toBe(serveStatic === "inline" ? content.toString("base64") : undefined);
-  });
+      expect(asset.etag).toBe(createEtag(content));
+      expect(asset.size).toBe(content.byteLength);
+      expect(asset.data).toBe(serveStatic === "inline" ? content.toString("base64") : undefined);
+    }
+  );
 });
