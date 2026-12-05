@@ -9,6 +9,7 @@ import { joinURL, withTrailingSlash } from "ufo";
 import { runParallel } from "../../utils/parallel.ts";
 import { getPrerenderMeta } from "../../prerender/_meta.ts";
 import { globPublicAssets } from "../assets.ts";
+import { getFileEtag } from "../../utils/etag.ts";
 
 const readAssetHandler: Record<
   Exclude<Nitro["options"]["serveStatic"] | "true" | "false", boolean>,
@@ -62,12 +63,12 @@ export default function publicAssets(nitro: Nitro) {
               mimeType += "; charset=utf-8";
             }
             const fullPath = resolve(nitro.options.output.publicDir, id);
-            const [assetData, stat] = await Promise.all([
-              fsp.readFile(fullPath),
-              fsp.stat(fullPath),
-            ]);
+            const stat = await fsp.stat(fullPath);
 
-            const etag = createEtag(assetData);
+            // The file content is only needed in memory to inline it
+            const assetData =
+              nitro.options.serveStatic === "inline" ? await fsp.readFile(fullPath) : undefined;
+            const etag = assetData ? createEtag(assetData) : await getFileEtag(fullPath, stat.size);
 
             const assetId = joinURL(nitro.options.baseURL, decodeURIComponent(id));
 
@@ -94,7 +95,7 @@ export default function publicAssets(nitro: Nitro) {
               size: stat.size,
               path: relative(nitro.options.output.serverDir, fullPath),
               data:
-                nitro.options.serveStatic === "inline" ? assetData.toString("base64") : undefined,
+                nitro.options.serveStatic === "inline" ? assetData?.toString("base64") : undefined,
             };
           },
           { concurrency: 25 }
@@ -250,14 +251,15 @@ export function readAsset (id, range) {
   const path = ${path}
   // Public dirs might be pruned after the build (uploaded to a CDN, sourcemaps
   // stripped), so a manifest entry with no file behind it reads as absent, not broken.
-  return (range ? readRange(path, range) : fsp.readFile(path)).catch((error) => {
+  return readStream(path, range).catch((error) => {
     if (error?.code !== 'ENOENT') { throw error }
   })
 }
-// Opened before streaming so a missing file still reads as absent
-async function readRange (path, { start, end }) {
+// Opened before streaming so a missing file still reads as absent. Streaming
+// also lets files over 2 GiB through, which fsp.readFile refuses.
+async function readStream (path, range) {
   const handle = await fsp.open(path)
-  return Readable.toWeb(handle.createReadStream({ start, end }))
+  return Readable.toWeb(handle.createReadStream(range && { start: range.start, end: range.end }))
 }`;
       },
     },
